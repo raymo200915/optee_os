@@ -17,14 +17,36 @@ static bool lp_available;
 static bool ss_available;
 
 /*
- * senvcfg.LPE reads as zero on a hart without Zicfilp, so write it and
- * read it back. The bit is left clear, core_mmu_set_user_map() sets it
- * per user context.
+ * FWFT LANDING_PAD controls menvcfg.LPE for the calling S-mode domain.
+ * It enables landing-pad enforcement in S-mode and makes senvcfg.LPE
+ * writable for the per-user-context policy. It is hart-local, so this
+ * runs on every OP-TEE hart during boot.
  */
-static bool probe_landing_pads(void)
+static bool enable_landing_pads(void)
 {
-	if (!IS_ENABLED(CFG_TA_ZICFILP))
+	unsigned long value = 0;
+	int rc = SBI_SUCCESS;
+
+	/* menvcfg.LPE enforces S-mode too, so the core must be protected. */
+	if (!IS_ENABLED(CFG_CORE_ZICFILP))
 		return false;
+
+	rc = sbi_fwft_set(SBI_FWFT_LANDING_PAD, 1, 0);
+	if (rc) {
+		if (rc != SBI_ERR_NOT_SUPPORTED)
+			EMSG("SBI FWFT landing-pad enable failed: %d", rc);
+		return false;
+	}
+
+	rc = sbi_fwft_get(SBI_FWFT_LANDING_PAD, &value);
+	if (rc || value != 1) {
+		if (rc)
+			EMSG("SBI FWFT landing-pad query failed: %d", rc);
+		return false;
+	}
+
+	if (!IS_ENABLED(CFG_TA_ZICFILP))
+		return true;
 
 	set_csr(CSR_SENVCFG, CSR_SENVCFG_LPE);
 	return read_clear_csr(CSR_SENVCFG, CSR_SENVCFG_LPE) & CSR_SENVCFG_LPE;
@@ -62,14 +84,14 @@ bool cfi_shadow_stack_enabled(void)
 
 void cfi_init_hart(void)
 {
-	bool lp = probe_landing_pads();
+	bool lp = enable_landing_pads();
 	bool ss = enable_shadow_stacks();
 
 	if (get_core_pos() == 0) {
 		lp_available = lp;
 		ss_available = ss;
-		if (IS_ENABLED(CFG_TA_ZICFILP))
-			IMSG("Zicfilp landing pads for user mode: %s",
+		if (IS_ENABLED(CFG_CORE_ZICFILP) || IS_ENABLED(CFG_TA_ZICFILP))
+			IMSG("Zicfilp landing pads: %s",
 			     lp ? "enabled" : "not available");
 		if (IS_ENABLED(CFG_TA_ZICFISS))
 			IMSG("Zicfiss shadow stacks for user mode: %s",
@@ -78,4 +100,7 @@ void cfi_init_hart(void)
 		EMSG("CFI extension availability differs between harts");
 		panic();
 	}
+
+	if (IS_ENABLED(CFG_CORE_ZICFILP) && !lp)
+		panic();
 }
