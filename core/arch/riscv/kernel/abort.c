@@ -275,7 +275,7 @@ static bool is_vfp_fault(struct abort_info *ai)
 	 * FP use and hand over the unit; a genuinely illegal instruction
 	 * traps again once the unit is enabled and is a panic then.
 	 */
-	if (ai->abort_type != ABORT_TYPE_UNDEF || vfp_is_enabled())
+	if (ai->fault_descr != CAUSE_ILLEGAL_INSTRUCTION || vfp_is_enabled())
 		return false;
 
 	return true;
